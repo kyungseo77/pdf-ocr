@@ -60,42 +60,37 @@ pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
 
 def preprocess_image(pil_image):
     """
-    이미지 개선 (3차 - 최종):
-    - Gamma Correction (0.5): 글자를 진하게(Bold 효과) 만들어 얇은 획 인식률 증대
-    - Grayscale Only: Tesseract 내부 적응형 이진화 활용
+    이미지 개선 (4차 - Adaptive Thresholding):
+    - Adaptive Thresholding: 조명 변화에 강하고 글자 획을 뚜렷하게 만듦
+    - PSM 4와 조합하여 최적의 성능 발휘
     """
     # 1. OpenCV 형식 변환
     open_cv_image = np.array(pil_image)
     if len(open_cv_image.shape) == 3:
-        # BGR로 변환
         open_cv_image = cv2.cvtColor(open_cv_image, cv2.COLOR_RGB2BGR)
 
-    # 2. Gamma Correction (감마 < 1.0 이면 어두운 영역(글자)이 더 진해짐)
-    gamma = 0.5
-    look_up_table = np.array([((i / 255.0) ** gamma) * 255
-        for i in np.arange(0, 256)]).astype("uint8")
-    gamma_corrected = cv2.LUT(open_cv_image, look_up_table)
-
-    # 3. 회색조 변환
-    gray = cv2.cvtColor(gamma_corrected, cv2.COLOR_BGR2GRAY)
+    # 2. 회색조 변환
+    gray = cv2.cvtColor(open_cv_image, cv2.COLOR_BGR2GRAY)
     
-    # (선택) 노이즈 제거를 위한 가우시안 블러 (아주 약하게)
-    # blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    # 3. Adaptive Thresholding
+    # blockSize: 11, C: 2 (Common values for document images)
+    binary = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
+                                   cv2.THRESH_BINARY, 11, 2)
 
-    return Image.fromarray(gray)
+    return Image.fromarray(binary)
 
 def ocr_to_searchable_pdf(pdf_path, output_dir='output', lang='kor+eng'):
     """
-    3차 개선 모드: 고해상도(350 DPI) + Gamma Correction + PSM 6
+    4차 개선 모드: 고해상도(350 DPI) + Adaptive Thresholding + PSM 4
     """
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
     
     filename = os.path.splitext(os.path.basename(pdf_path))[0]
-    output_pdf_path = os.path.join(output_dir, f"{filename}_iter3.pdf")
-    output_txt_path = os.path.join(output_dir, f"{filename}_iter3_result.txt")
+    output_pdf_path = os.path.join(output_dir, f"{filename}_improved.pdf")
+    output_txt_path = os.path.join(output_dir, f"{filename}_improved_result.txt")
     
-    print(f"변환 시작 (3차 개선, 350DPI + Gamma0.5 + PSM6): {pdf_path}")
+    print(f"변환 시작 (4차 개선, 350DPI + Adaptive + PSM4): {pdf_path}")
     try:
         # DPI 350: 글자를 훨씬 더 크게 렌더링하여 얇은 획 인식률 높임
         pages = convert_from_path(pdf_path, dpi=350, poppler_path=POPPLER_PATH)
@@ -111,15 +106,15 @@ def ocr_to_searchable_pdf(pdf_path, output_dir='output', lang='kor+eng'):
     full_text = ""
     
     # Tesseract 설정: 
-    # --psm 6 (Assume a single uniform block of text): 표/다단 페이지에서 순서가 섞일 수 있으나, 한글 자소/단어 병합에는 최적
-    # preserve_interword_spaces=1: PSM 6와 함께 사용하여 단어 단위 인식 강화
-    custom_config = r'--oem 3 --psm 6 -c preserve_interword_spaces=1'
+    # --psm 4 (Assume a single column of text of variable sizes)
+    # preserve_interword_spaces=0: 불필요한 공백 제거 시도
+    custom_config = r'--oem 3 --psm 4 -c preserve_interword_spaces=0'
     
     for i, page in enumerate(pages_to_process):
         real_page_num = page_numbers[i]
         print(f"{real_page_num} 페이지 분석 중...")
         try:
-            # 이미지 전처리 (Gamma Correction)
+            # 이미지 전처리 (Adaptive Thresholding)
             processed_page = preprocess_image(page)
             
             # 1. 텍스트 추출
@@ -142,7 +137,7 @@ def ocr_to_searchable_pdf(pdf_path, output_dir='output', lang='kor+eng'):
     with open(output_txt_path, 'w', encoding='utf-8') as f:
         f.write(full_text)
         
-    print(f"3차 개선(수정) OCR 완료 (Page 1, 164 검증)!")
+    print(f"4차 개선(최종) OCR 완료!")
     print(f"- PDF 결과: {output_pdf_path}")
     print(f"- 텍스트 결과: {output_txt_path}")
 
